@@ -1,0 +1,17 @@
+__pycache__/
+.pytest_cache/
+.venv/
+.ipynb_checkpoints/
+.DS_Store
+spark-warehouse/
+metastore_db/
+derby.log
+data/
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+*.tsv
+*.parquet
+*.zip
+*.delta
