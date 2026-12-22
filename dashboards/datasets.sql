@@ -120,12 +120,19 @@ FROM workspace.retail.gold_customer_rfm r JOIN workspace.retail.dim_customer c U
 WHERE r.segment = 'At Risk' ORDER BY r.monetary DESC, r.customer_id;
 
 -- Dataset: top_products
-SELECT p.stock_code, p.description, SUM(s.revenue) AS gross, SUM(s.quantity) AS units
-FROM workspace.retail.fact_sales s
+WITH activity AS (
+    SELECT product_key, country_key, revenue AS gross, revenue AS net, quantity AS units
+    FROM workspace.retail.fact_sales
+    UNION ALL
+    SELECT product_key, country_key, 0, revenue, 0
+    FROM workspace.retail.fact_cancellations
+)
+SELECT p.stock_code, p.description, SUM(a.gross) AS gross, SUM(a.net) AS net, SUM(a.units) AS units
+FROM activity a
 JOIN workspace.retail.dim_country c USING (country_key)
 JOIN workspace.retail.dim_product p USING (product_key)
 WHERE :product_country = 'All' OR COALESCE(c.country, '(Missing)') = :product_country
-GROUP BY p.stock_code, p.description ORDER BY gross DESC, p.stock_code LIMIT 10;
+GROUP BY p.stock_code, p.description ORDER BY net DESC, p.stock_code LIMIT 10;
 
 -- Dataset: cancelled_products
 SELECT p.stock_code, p.description, ABS(SUM(f.revenue)) AS cancelled

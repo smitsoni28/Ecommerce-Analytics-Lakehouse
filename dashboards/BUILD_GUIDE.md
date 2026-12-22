@@ -38,7 +38,7 @@ The December 2009 cohort may include older customers. December 2011 is partial. 
 | Row | Widget | Dataset and configuration |
 | --- | --- | --- |
 | 1 | Country filter | Place above both product charts |
-| 2 | Top products by gross, Top products by cancelled value | Two equal-width horizontal bars. Use `top_products` with X SUM of `gross` and `cancelled_products` with X SUM of `cancelled`. Set Y to `stock_code`, sorted by X descending, and show `description` in both tooltips plus `units` for top products. |
+| 2 | Top products by net revenue, Top products by cancelled value | Two equal-width horizontal bars. Use `top_products` with X SUM of `net` and `cancelled_products` with X SUM of `cancelled`. Set Y to `stock_code`, sorted by X descending, and show `description` in both tooltips plus `units` for top products. |
 | 3 | Gross by country bar, Country performance table | Use `country_performance` for both. Horizontal bar with X SUM of `gross`, Y `country` sorted by X descending. Table shows `country`, `gross`, `cancelled`, `net`, `orders`, `cancel_invoices`, `aov`, `cancel_rate_invoices`, `cancel_rate_value`. Sort by `gross` descending, then `country` ascending. |
 
 In preview, switch the Executive year and country and confirm both charts and all counters update. On Product and country, select a country and confirm the two top-ten datasets rerank within it. Check the December boundary on the heatmap, then publish when ready.
