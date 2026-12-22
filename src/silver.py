@@ -20,7 +20,11 @@ def clean_transactions(bronze: DataFrame) -> Tuple[DataFrame, DataFrame, DataFra
         F.upper(F.expr("nullif(trim(stock_code), '')")).alias("stock_code"),
         F.trim("description").alias("description"),
         F.expr("try_cast(trim(quantity) AS INT)").alias("quantity"),
-        F.expr("try_cast(trim(invoice_ts) AS TIMESTAMP)").alias("invoice_ts"),
+        F.expr("""coalesce(
+            try_to_timestamp(trim(invoice_ts), 'M/d/yy H:mm'),
+            try_cast(trim(invoice_ts) AS TIMESTAMP)
+        )""").alias("invoice_ts"),  
+        #F.expr("try_cast(trim(invoice_ts) AS TIMESTAMP)").alias("invoice_ts"),
         F.expr("try_cast(trim(unit_price) AS DECIMAL(10,2))").alias("unit_price"),
         F.expr("try_cast(regexp_replace(trim(customer_id), '[.]0+$', '') AS BIGINT)")
         .alias("customer_id"),
