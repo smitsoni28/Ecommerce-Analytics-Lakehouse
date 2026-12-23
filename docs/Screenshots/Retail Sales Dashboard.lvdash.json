@@ -1,0 +1,1970 @@
+{
+  "datasets": [
+    {
+      "name": "7d07b178",
+      "displayName": "year_options",
+      "queryLines": [
+        "SELECT 'All' AS year_option\n",
+        "UNION ALL SELECT DISTINCT CAST(year AS STRING) FROM workspace.retail.dim_date\n",
+        "ORDER BY year_option;"
+      ]
+    },
+    {
+      "name": "1e60402a",
+      "displayName": "country_options",
+      "queryLines": [
+        "SELECT 'All' AS country_option\n",
+        "UNION ALL SELECT DISTINCT COALESCE(country, '(Missing)') FROM workspace.retail.dim_country\n",
+        "ORDER BY country_option;"
+      ]
+    },
+    {
+      "name": "0b1c3ea0",
+      "displayName": "executive_kpis",
+      "queryLines": [
+        "WITH activity AS (\n",
+        "    SELECT invoice_no, date_key, country_key, revenue, FALSE AS is_cancel FROM workspace.retail.fact_sales\n",
+        "    UNION ALL\n",
+        "    SELECT invoice_no, date_key, country_key, revenue, TRUE FROM workspace.retail.fact_cancellations\n",
+        "), totals AS (\n",
+        "    SELECT COALESCE(SUM(CASE WHEN NOT a.is_cancel THEN a.revenue ELSE 0 END), 0) AS gross,\n",
+        "           COALESCE(ABS(SUM(CASE WHEN a.is_cancel THEN a.revenue ELSE 0 END)), 0) AS cancelled,\n",
+        "           COUNT(DISTINCT CASE WHEN NOT a.is_cancel THEN a.invoice_no END) AS orders,\n",
+        "           COUNT(DISTINCT CASE WHEN a.is_cancel THEN a.invoice_no END) AS cancel_invoices\n",
+        "    FROM activity a\n",
+        "    JOIN workspace.retail.dim_date d USING (date_key)\n",
+        "    JOIN workspace.retail.dim_country c USING (country_key)\n",
+        "    WHERE (:executive_year = 'All' OR CAST(d.year AS STRING) = :executive_year)\n",
+        "      AND (:executive_country = 'All' OR COALESCE(c.country, '(Missing)') = :executive_country)\n",
+        ")\n",
+        "SELECT gross, gross - cancelled AS net, orders, TRY_DIVIDE(gross, orders) AS aov,\n",
+        "       TRY_DIVIDE(cancel_invoices, cancel_invoices + orders) AS cancel_rate_invoices\n",
+        "FROM totals;"
+      ],
+      "parameters": [
+        {
+          "displayName": "executive_year",
+          "keyword": "executive_year",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "All"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "displayName": "executive_country",
+          "keyword": "executive_country",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "All"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "9ef843da",
+      "displayName": "executive_monthly",
+      "queryLines": [
+        "WITH activity AS (\n",
+        "    SELECT date_key, country_key, revenue, FALSE AS is_cancel FROM workspace.retail.fact_sales\n",
+        "    UNION ALL\n",
+        "    SELECT date_key, country_key, revenue, TRUE FROM workspace.retail.fact_cancellations\n",
+        "), country_activity AS (\n",
+        "    SELECT a.date_key, a.revenue, a.is_cancel\n",
+        "    FROM activity a JOIN workspace.retail.dim_country c USING (country_key)\n",
+        "    WHERE :executive_country = 'All' OR COALESCE(c.country, '(Missing)') = :executive_country\n",
+        "), monthly AS (\n",
+        "    SELECT TRUNC(d.date, 'MM') AS month_start, d.year, MAX(d.is_partial_month) AS is_partial_month,\n",
+        "           SUM(CASE WHEN NOT a.is_cancel THEN a.revenue ELSE 0 END) AS gross,\n",
+        "           ABS(SUM(CASE WHEN a.is_cancel THEN a.revenue ELSE 0 END)) AS cancelled\n",
+        "    FROM workspace.retail.dim_date d LEFT JOIN country_activity a USING (date_key)\n",
+        "    GROUP BY TRUNC(d.date, 'MM'), d.year\n",
+        "), comparison AS (\n",
+        "    SELECT *, gross - cancelled AS net,\n",
+        "           LAG(gross - cancelled) OVER (ORDER BY month_start) AS prior_net\n",
+        "    FROM monthly\n",
+        ")\n",
+        "SELECT month_start, is_partial_month, metric, value\n",
+        "FROM comparison\n",
+        "LATERAL VIEW STACK(4,\n",
+        "    'Gross', CAST(gross AS DOUBLE),\n",
+        "    'Cancelled', CAST(cancelled AS DOUBLE),\n",
+        "    'Net', CAST(net AS DOUBLE),\n",
+        "    'Net growth', CAST(TRY_DIVIDE(net - prior_net, prior_net) AS DOUBLE)\n",
+        ") series AS metric, value\n",
+        "WHERE :executive_year = 'All' OR CAST(year AS STRING) = :executive_year\n",
+        "ORDER BY month_start, metric;"
+      ],
+      "parameters": [
+        {
+          "displayName": "executive_country",
+          "keyword": "executive_country",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "All"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "displayName": "executive_year",
+          "keyword": "executive_year",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "All"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "fe568e52",
+      "displayName": "segments",
+      "queryLines": [
+        "SELECT segment, COUNT(*) AS customers, SUM(monetary) AS gross\n",
+        "FROM workspace.retail.gold_customer_rfm GROUP BY segment ORDER BY gross DESC, segment;"
+      ]
+    },
+    {
+      "name": "b8962cc9",
+      "displayName": "cohort_retention",
+      "queryLines": [
+        "WITH cohorts AS (\n",
+        "    SELECT customer_key, TRUNC(first_purchase_date, 'MM') AS cohort_month\n",
+        "    FROM workspace.retail.dim_customer WHERE customer_key <> -1 AND first_purchase_date IS NOT NULL\n",
+        "), sizes AS (\n",
+        "    SELECT cohort_month, COUNT(*) AS cohort_size FROM cohorts GROUP BY cohort_month\n",
+        "), activity AS (\n",
+        "    SELECT DISTINCT s.customer_key, TRUNC(d.date, 'MM') AS activity_month\n",
+        "    FROM workspace.retail.fact_sales s JOIN workspace.retail.dim_date d USING (date_key)\n",
+        "    WHERE s.customer_key <> -1\n",
+        "), retained AS (\n",
+        "    SELECT c.cohort_month, CAST(MONTHS_BETWEEN(a.activity_month, c.cohort_month) AS INT) AS month_number,\n",
+        "           COUNT(*) AS active_customers\n",
+        "    FROM cohorts c JOIN activity a USING (customer_key)\n",
+        "    WHERE a.activity_month BETWEEN c.cohort_month AND ADD_MONTHS(c.cohort_month, 12)\n",
+        "    GROUP BY 1, 2\n",
+        "), bounds AS (\n",
+        "    SELECT TRUNC(MAX(date), 'MM') AS last_month FROM workspace.retail.dim_date\n",
+        ")\n",
+        "SELECT DATE_FORMAT(s.cohort_month, 'yyyy-MM') AS cohort_month, months.month_number, s.cohort_size,\n",
+        "       COALESCE(r.active_customers, 0) AS active_customers,\n",
+        "       TRY_DIVIDE(COALESCE(r.active_customers, 0), s.cohort_size) AS retention_rate\n",
+        "FROM sizes s CROSS JOIN (SELECT EXPLODE(SEQUENCE(0, 12)) AS month_number) months\n",
+        "CROSS JOIN bounds b LEFT JOIN retained r\n",
+        "    ON r.cohort_month = s.cohort_month AND r.month_number = months.month_number\n",
+        "WHERE ADD_MONTHS(s.cohort_month, months.month_number) <= b.last_month\n",
+        "ORDER BY cohort_month, month_number;"
+      ]
+    },
+    {
+      "name": "25c141a9",
+      "displayName": "repeat_rate",
+      "queryLines": [
+        "WITH orders AS (\n",
+        "    SELECT customer_key, COUNT(DISTINCT invoice_no) AS invoices\n",
+        "    FROM workspace.retail.fact_sales WHERE customer_key <> -1 GROUP BY customer_key\n",
+        ")\n",
+        "SELECT TRY_DIVIDE(COUNT_IF(invoices >= 2), COUNT(*)) AS repeat_rate FROM orders;"
+      ]
+    },
+    {
+      "name": "75d75113",
+      "displayName": "concentration",
+      "queryLines": [
+        "WITH ranked AS (\n",
+        "    SELECT monetary, ROW_NUMBER() OVER (ORDER BY monetary DESC, customer_id) AS spend_rank,\n",
+        "           COUNT(*) OVER () AS population\n",
+        "    FROM workspace.retail.gold_customer_rfm\n",
+        ")\n",
+        "SELECT t.top_percent, COUNT_IF(r.spend_rank <= CEIL(r.population * t.top_percent / 100.0)) AS customers,\n",
+        "       TRY_DIVIDE(SUM(CASE WHEN r.spend_rank <= CEIL(r.population * t.top_percent / 100.0)\n",
+        "                           THEN r.monetary ELSE 0 END), SUM(r.monetary)) AS gross_share\n",
+        "FROM (SELECT EXPLODE(ARRAY(1, 5, 10, 20)) AS top_percent) t LEFT JOIN ranked r ON TRUE\n",
+        "GROUP BY t.top_percent ORDER BY t.top_percent;"
+      ]
+    },
+    {
+      "name": "6588bbe9",
+      "displayName": "at_risk",
+      "queryLines": [
+        "SELECT r.customer_id, c.primary_country, r.recency_days, r.frequency, r.monetary,\n",
+        "       r.r_score, r.f_score, r.m_score\n",
+        "FROM workspace.retail.gold_customer_rfm r JOIN workspace.retail.dim_customer c USING (customer_key)\n",
+        "WHERE r.segment = 'At Risk' ORDER BY r.monetary DESC, r.customer_id;\n"
+      ]
+    },
+    {
+      "name": "92b496ad",
+      "displayName": "top_products",
+      "queryLines": [
+        "WITH activity AS (\n",
+        "    SELECT product_key, country_key, revenue AS gross, revenue AS net, quantity AS units\n",
+        "    FROM workspace.retail.fact_sales\n",
+        "    UNION ALL\n",
+        "    SELECT product_key, country_key, 0, revenue, 0\n",
+        "    FROM workspace.retail.fact_cancellations\n",
+        ")\n",
+        "SELECT p.stock_code, p.description, SUM(a.gross) AS gross, SUM(a.net) AS net, SUM(a.units) AS units\n",
+        "FROM activity a\n",
+        "JOIN workspace.retail.dim_country c USING (country_key)\n",
+        "JOIN workspace.retail.dim_product p USING (product_key)\n",
+        "WHERE :product_country = 'All' OR COALESCE(c.country, '(Missing)') = :product_country\n",
+        "GROUP BY p.stock_code, p.description ORDER BY net DESC, p.stock_code LIMIT 10;"
+      ],
+      "parameters": [
+        {
+          "displayName": "product_country",
+          "keyword": "product_country",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "All"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "0bd4b30a",
+      "displayName": "cancelled_products",
+      "queryLines": [
+        "SELECT p.stock_code, p.description, ABS(SUM(f.revenue)) AS cancelled\n",
+        "FROM workspace.retail.fact_cancellations f\n",
+        "JOIN workspace.retail.dim_country c USING (country_key)\n",
+        "JOIN workspace.retail.dim_product p USING (product_key)\n",
+        "WHERE :product_country = 'All' OR COALESCE(c.country, '(Missing)') = :product_country\n",
+        "GROUP BY p.stock_code, p.description ORDER BY cancelled DESC, p.stock_code LIMIT 10;\n"
+      ],
+      "parameters": [
+        {
+          "displayName": "product_country",
+          "keyword": "product_country",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "All"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "19d1d35c",
+      "displayName": "country_performance",
+      "queryLines": [
+        "WITH activity AS (\n",
+        "    SELECT country_key, invoice_no, revenue, FALSE AS is_cancel FROM workspace.retail.fact_sales\n",
+        "    UNION ALL\n",
+        "    SELECT country_key, invoice_no, revenue, TRUE FROM workspace.retail.fact_cancellations\n",
+        "), totals AS (\n",
+        "    SELECT COALESCE(c.country, '(Missing)') AS country,\n",
+        "           SUM(CASE WHEN NOT a.is_cancel THEN a.revenue ELSE 0 END) AS gross,\n",
+        "           ABS(SUM(CASE WHEN a.is_cancel THEN a.revenue ELSE 0 END)) AS cancelled,\n",
+        "           COUNT(DISTINCT CASE WHEN NOT a.is_cancel THEN a.invoice_no END) AS orders,\n",
+        "           COUNT(DISTINCT CASE WHEN a.is_cancel THEN a.invoice_no END) AS cancel_invoices\n",
+        "    FROM activity a JOIN workspace.retail.dim_country c USING (country_key)\n",
+        "    WHERE :product_country = 'All' OR COALESCE(c.country, '(Missing)') = :product_country\n",
+        "    GROUP BY COALESCE(c.country, '(Missing)')\n",
+        ")\n",
+        "SELECT *, gross - cancelled AS net, TRY_DIVIDE(gross, orders) AS aov,\n",
+        "       TRY_DIVIDE(cancel_invoices, orders + cancel_invoices) AS cancel_rate_invoices,\n",
+        "       TRY_DIVIDE(cancelled, gross) AS cancel_rate_value\n",
+        "FROM totals ORDER BY gross DESC, country;"
+      ],
+      "parameters": [
+        {
+          "displayName": "product_country",
+          "keyword": "product_country",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "All"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "7fa9347b",
+      "displayName": "Executive",
+      "layout": [
+        {
+          "widget": {
+            "name": "year_filter",
+            "queries": [
+              {
+                "name": "dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe6403a314fe869a2945f716d516_year_option",
+                "query": {
+                  "datasetName": "7d07b178",
+                  "fields": [
+                    {
+                      "name": "year_option",
+                      "expression": "`year_option`"
+                    },
+                    {
+                      "name": "year_option_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe64d8b715a3b4b375e8a848ec92_executive_year",
+                "query": {
+                  "datasetName": "0b1c3ea0",
+                  "parameters": [
+                    {
+                      "name": "executive_year",
+                      "keyword": "executive_year"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe654cd8180a8b8452029dd255b9_executive_year",
+                "query": {
+                  "datasetName": "9ef843da",
+                  "parameters": [
+                    {
+                      "name": "executive_year",
+                      "keyword": "executive_year"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Year",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "year_option",
+                    "queryName": "dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe6403a314fe869a2945f716d516_year_option"
+                  },
+                  {
+                    "parameterName": "executive_year",
+                    "queryName": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe64d8b715a3b4b375e8a848ec92_executive_year"
+                  },
+                  {
+                    "parameterName": "executive_year",
+                    "queryName": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe654cd8180a8b8452029dd255b9_executive_year"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "country_filter",
+            "queries": [
+              {
+                "name": "dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe6422101eb39f4bc17d7e64f3da_country_option",
+                "query": {
+                  "datasetName": "1e60402a",
+                  "fields": [
+                    {
+                      "name": "country_option",
+                      "expression": "`country_option`"
+                    },
+                    {
+                      "name": "country_option_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe64d8b715a3b4b375e8a848ec92_executive_country",
+                "query": {
+                  "datasetName": "0b1c3ea0",
+                  "parameters": [
+                    {
+                      "name": "executive_country",
+                      "keyword": "executive_country"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe654cd8180a8b8452029dd255b9_executive_country",
+                "query": {
+                  "datasetName": "9ef843da",
+                  "parameters": [
+                    {
+                      "name": "executive_country",
+                      "keyword": "executive_country"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Country",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "country_option",
+                    "queryName": "dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe6422101eb39f4bc17d7e64f3da_country_option"
+                  },
+                  {
+                    "parameterName": "executive_country",
+                    "queryName": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe64d8b715a3b4b375e8a848ec92_executive_country"
+                  },
+                  {
+                    "parameterName": "executive_country",
+                    "queryName": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe654cd8180a8b8452029dd255b9_executive_country"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 0,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "gross_counter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "0b1c3ea0",
+                  "fields": [
+                    {
+                      "name": "max(gross)",
+                      "expression": "MAX(`gross`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Gross",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "max(gross)",
+                  "rowNumber": 0,
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "GBP",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "net_counter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "0b1c3ea0",
+                  "fields": [
+                    {
+                      "name": "max(net)",
+                      "expression": "MAX(`net`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Net",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "max(net)",
+                  "rowNumber": 0,
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "GBP",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "orders_counter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "0b1c3ea0",
+                  "fields": [
+                    {
+                      "name": "max(orders)",
+                      "expression": "MAX(`orders`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Orders",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "max(orders)",
+                  "rowNumber": 0
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "aov_counter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "0b1c3ea0",
+                  "fields": [
+                    {
+                      "name": "max(aov)",
+                      "expression": "MAX(`aov`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "AOV",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "max(aov)",
+                  "rowNumber": 0,
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "GBP",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "cancel_rate_counter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "0b1c3ea0",
+                  "fields": [
+                    {
+                      "name": "max(cancel_rate_invoices)",
+                      "expression": "MAX(`cancel_rate_invoices`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Cancellation rate",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "max(cancel_rate_invoices)",
+                  "rowNumber": 0,
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "a65778cd",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "9ef843da",
+                  "fields": [
+                    {
+                      "name": "metric",
+                      "expression": "`metric`"
+                    },
+                    {
+                      "name": "is_partial_month",
+                      "expression": "`is_partial_month`"
+                    },
+                    {
+                      "name": "$month_start_0d28c777",
+                      "variable": "month_start_0d28c777"
+                    },
+                    {
+                      "name": "sum(value)",
+                      "expression": "SUM(`value`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`metric` IN ('Cancelled', 'Gross', 'Net')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": false,
+                "showDescription": false
+              },
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "$month_start_0d28c777",
+                  "axis": {
+                    "title": "Month"
+                  },
+                  "displayName": "Month",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(value)",
+                  "displayName": "Revenue (£)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "metric",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Cancelled",
+                        "color": {
+                          "themeColorType": "visualizationColors",
+                          "position": 4
+                        }
+                      }
+                    ]
+                  }
+                },
+                "extra": [
+                  {
+                    "fieldName": "is_partial_month"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            },
+            "variables": [
+              {
+                "name": "month_start_0d28c777",
+                "multiLevelDate": {
+                  "field": "month_start",
+                  "levels": [
+                    {
+                      "level": "yearly"
+                    },
+                    {
+                      "level": "monthly",
+                      "default": true
+                    },
+                    {
+                      "level": "weekly"
+                    },
+                    {
+                      "level": "daily"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "eca43c7f",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "9ef843da",
+                  "fields": [
+                    {
+                      "name": "is_partial_month",
+                      "expression": "`is_partial_month`"
+                    },
+                    {
+                      "name": "$month_start_7b826d4f",
+                      "variable": "month_start_7b826d4f"
+                    },
+                    {
+                      "name": "avg(value)",
+                      "expression": "AVG(`value`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`metric` IN ('Net growth')"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "mark": {
+                "colors": [
+                  {
+                    "themeColorType": "fontColor"
+                  }
+                ]
+              },
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "$month_start_7b826d4f",
+                  "displayName": "Month",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(value)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  },
+                  "displayName": "Net growth (%)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "extra": [
+                  {
+                    "fieldName": "is_partial_month"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            },
+            "variables": [
+              {
+                "name": "month_start_7b826d4f",
+                "multiLevelDate": {
+                  "field": "month_start",
+                  "levels": [
+                    {
+                      "level": "yearly"
+                    },
+                    {
+                      "level": "monthly",
+                      "default": true
+                    },
+                    {
+                      "level": "weekly"
+                    },
+                    {
+                      "level": "daily"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 12,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "customers",
+      "displayName": "Customers",
+      "layout": [
+        {
+          "widget": {
+            "name": "repeat-rate",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "25c141a9",
+                  "fields": [
+                    {
+                      "name": "max(repeat_rate)",
+                      "expression": "MAX(`repeat_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Repeat Rate",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "max(repeat_rate)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "segment-size",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fe568e52",
+                  "fields": [
+                    {
+                      "name": "segment",
+                      "expression": "`segment`"
+                    },
+                    {
+                      "name": "sum(customers)",
+                      "expression": "SUM(`customers`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "**Segment size**",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "segment",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "y-reversed"
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(customers)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 0,
+            "width": 5,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "segment-gross-revenue",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fe568e52",
+                  "fields": [
+                    {
+                      "name": "segment",
+                      "expression": "`segment`"
+                    },
+                    {
+                      "name": "sum(gross)",
+                      "expression": "SUM(`gross`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Segment gross revenue",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "segment",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "y-reversed"
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(gross)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 7,
+            "y": 0,
+            "width": 5,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "cohort-retention",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "b8962cc9",
+                  "fields": [
+                    {
+                      "name": "avg(retention_rate)",
+                      "expression": "AVG(`retention_rate`)"
+                    },
+                    {
+                      "name": "sum(cohort_size)",
+                      "expression": "SUM(`cohort_size`)"
+                    },
+                    {
+                      "name": "sum(active_customers)",
+                      "expression": "SUM(`active_customers`)"
+                    },
+                    {
+                      "name": "month_number",
+                      "expression": "`month_number`"
+                    },
+                    {
+                      "name": "cohort_month",
+                      "expression": "`cohort_month`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Cohort retention",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "heatmap",
+              "encodings": {
+                "x": {
+                  "fieldName": "month_number",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "cohort_month",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "color": {
+                  "fieldName": "avg(retention_rate)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "extra": [
+                  {
+                    "fieldName": "sum(cohort_size)"
+                  },
+                  {
+                    "fieldName": "sum(active_customers)"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "concentration",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "75d75113",
+                  "fields": [
+                    {
+                      "name": "sum(customers)",
+                      "expression": "SUM(`customers`)"
+                    },
+                    {
+                      "name": "top_percent",
+                      "expression": "`top_percent`"
+                    },
+                    {
+                      "name": "avg(gross_share)",
+                      "expression": "AVG(`gross_share`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Revenue Concentration",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "top_percent",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(gross_share)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "extra": [
+                  {
+                    "fieldName": "sum(customers)"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 4,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "at-risk",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "6588bbe9",
+                  "fields": [
+                    {
+                      "name": "customer_id",
+                      "expression": "`customer_id`"
+                    },
+                    {
+                      "name": "primary_country",
+                      "expression": "`primary_country`"
+                    },
+                    {
+                      "name": "recency_days",
+                      "expression": "`recency_days`"
+                    },
+                    {
+                      "name": "frequency",
+                      "expression": "`frequency`"
+                    },
+                    {
+                      "name": "monetary",
+                      "expression": "`monetary`"
+                    },
+                    {
+                      "name": "r_score",
+                      "expression": "`r_score`"
+                    },
+                    {
+                      "name": "f_score",
+                      "expression": "`f_score`"
+                    },
+                    {
+                      "name": "m_score",
+                      "expression": "`m_score`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "direction": "DESC",
+                      "expression": "`monetary`"
+                    },
+                    {
+                      "direction": "ASC",
+                      "expression": "`customer_id`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": " At Risk",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "customer_id"
+                  },
+                  {
+                    "fieldName": "primary_country"
+                  },
+                  {
+                    "fieldName": "recency_days"
+                  },
+                  {
+                    "fieldName": "frequency"
+                  },
+                  {
+                    "fieldName": "monetary",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "GBP",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 2
+                      },
+                      "hideGroupSeparator": true
+                    }
+                  },
+                  {
+                    "fieldName": "r_score"
+                  },
+                  {
+                    "fieldName": "f_score"
+                  },
+                  {
+                    "fieldName": "m_score"
+                  }
+                ],
+                "rowOrder": [
+                  {
+                    "by": "column-reversed",
+                    "field": {
+                      "index": 4
+                    }
+                  },
+                  {
+                    "by": "column",
+                    "field": {
+                      "index": 0
+                    }
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 9,
+            "width": 8,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "products_countries",
+      "displayName": "Product and country",
+      "layout": [
+        {
+          "widget": {
+            "name": "country1",
+            "queries": [
+              {
+                "name": "dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe6422101eb39f4bc17d7e64f3da_country_option",
+                "query": {
+                  "datasetName": "1e60402a",
+                  "fields": [
+                    {
+                      "name": "country_option",
+                      "expression": "`country_option`"
+                    },
+                    {
+                      "name": "country_option_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe65c5d11118b0da2ba88c807625_product_country",
+                "query": {
+                  "datasetName": "92b496ad",
+                  "parameters": [
+                    {
+                      "name": "product_country",
+                      "keyword": "product_country"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe65e1991dc887aeaf78ba29b134_product_country",
+                "query": {
+                  "datasetName": "0bd4b30a",
+                  "parameters": [
+                    {
+                      "name": "product_country",
+                      "keyword": "product_country"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe65f34c10e791b7390387e550ba_product_country",
+                "query": {
+                  "datasetName": "19d1d35c",
+                  "parameters": [
+                    {
+                      "name": "product_country",
+                      "keyword": "product_country"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Country",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "country_option",
+                    "queryName": "dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe6422101eb39f4bc17d7e64f3da_country_option"
+                  },
+                  {
+                    "parameterName": "product_country",
+                    "queryName": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe65c5d11118b0da2ba88c807625_product_country"
+                  },
+                  {
+                    "parameterName": "product_country",
+                    "queryName": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe65e1991dc887aeaf78ba29b134_product_country"
+                  },
+                  {
+                    "parameterName": "product_country",
+                    "queryName": "parameter_dashboards/01f1fe63783614ec8af154622930a70d/datasets/01f1fe65f34c10e791b7390387e550ba_product_country"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "top-products-net-revenue",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "92b496ad",
+                  "fields": [
+                    {
+                      "name": "description",
+                      "expression": "`description`"
+                    },
+                    {
+                      "name": "sum(units)",
+                      "expression": "SUM(`units`)"
+                    },
+                    {
+                      "name": "sum(net)",
+                      "expression": "SUM(`net`)"
+                    },
+                    {
+                      "name": "stock_code",
+                      "expression": "`stock_code`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Top products by net revenue,",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(net)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "stock_code",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                },
+                "extra": [
+                  {
+                    "fieldName": "description"
+                  },
+                  {
+                    "fieldName": "sum(units)"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "top-products-cancelled-value",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "0bd4b30a",
+                  "fields": [
+                    {
+                      "name": "description",
+                      "expression": "`description`"
+                    },
+                    {
+                      "name": "sum(cancelled)",
+                      "expression": "SUM(`cancelled`)"
+                    },
+                    {
+                      "name": "stock_code",
+                      "expression": "`stock_code`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Top products by cancelled value",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(cancelled)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "stock_code",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                },
+                "extra": [
+                  {
+                    "fieldName": "description"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 1,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "gross-by-country",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "19d1d35c",
+                  "fields": [
+                    {
+                      "name": "sum(gross)",
+                      "expression": "SUM(`gross`)"
+                    },
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Gross by country",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(gross)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "country",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 7,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "country-performance-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "19d1d35c",
+                  "fields": [
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "gross",
+                      "expression": "`gross`"
+                    },
+                    {
+                      "name": "cancelled",
+                      "expression": "`cancelled`"
+                    },
+                    {
+                      "name": "net",
+                      "expression": "`net`"
+                    },
+                    {
+                      "name": "orders",
+                      "expression": "`orders`"
+                    },
+                    {
+                      "name": "cancel_invoices",
+                      "expression": "`cancel_invoices`"
+                    },
+                    {
+                      "name": "aov",
+                      "expression": "`aov`"
+                    },
+                    {
+                      "name": "cancel_rate_invoices",
+                      "expression": "`cancel_rate_invoices`"
+                    },
+                    {
+                      "name": "cancel_rate_value",
+                      "expression": "`cancel_rate_value`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "direction": "DESC",
+                      "expression": "`gross`"
+                    },
+                    {
+                      "direction": "ASC",
+                      "expression": "`country`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Country performance table",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "country"
+                  },
+                  {
+                    "fieldName": "gross",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "GBP",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 2
+                      },
+                      "hideGroupSeparator": true
+                    }
+                  },
+                  {
+                    "fieldName": "cancelled",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "GBP",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 2
+                      },
+                      "hideGroupSeparator": true
+                    }
+                  },
+                  {
+                    "fieldName": "net",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "GBP",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 2
+                      },
+                      "hideGroupSeparator": true
+                    }
+                  },
+                  {
+                    "fieldName": "orders"
+                  },
+                  {
+                    "fieldName": "cancel_invoices"
+                  },
+                  {
+                    "fieldName": "aov",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "GBP",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 2
+                      },
+                      "hideGroupSeparator": true
+                    }
+                  },
+                  {
+                    "fieldName": "cancel_rate_invoices",
+                    "format": {
+                      "type": "number-percent",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 2
+                      },
+                      "hideGroupSeparator": true
+                    }
+                  },
+                  {
+                    "fieldName": "cancel_rate_value",
+                    "format": {
+                      "type": "number-percent",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 2
+                      },
+                      "hideGroupSeparator": true
+                    }
+                  }
+                ],
+                "rowOrder": [
+                  {
+                    "by": "column-reversed",
+                    "field": {
+                      "index": 1
+                    }
+                  },
+                  {
+                    "by": "column",
+                    "field": {
+                      "index": 0
+                    }
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 7,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}
