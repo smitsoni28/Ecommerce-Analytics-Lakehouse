@@ -28,13 +28,13 @@ See [query results](docs/results.md) and [recommendations](docs/business_insight
 ## Dashboard
 
 ### Executive sales overview
-![Executive sales overview](docs/screenshots/executive.png)
+![Executive sales overview](docs/Screenshots/executive.png)
 
 ### Customer segmentation and retention
-![Customer segmentation and retention](docs/screenshots/customers.png)
+![Customer segmentation and retention](docs/Screenshots/customers.png)
 
 ### Product and country performance
-![Product and country performance](docs/screenshots/products.png)
+![Product and country performance](docs/Screenshots/products.png)
 
 To reuse the dashboard, import [the dashboard file](dashboards/retail_dashboard.lvdash.json) in Databricks after running the pipeline.
 
