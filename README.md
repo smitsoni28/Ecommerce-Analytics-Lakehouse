@@ -1,6 +1,6 @@
 # Ecommerce Analytics Lakehouse
 
-Build a Databricks Free Edition lakehouse for sales, cancellations, products, countries, and customer retention using UCI Online Retail II. Four serverless notebooks ingest and reconcile the workbook, clean invoice lines, build a star schema, and score customers with RFM.
+This Databricks Free Edition lakehouse analyzes sales, cancellations, and customer retention using UCI Online Retail II. Four serverless notebooks ingest the workbook, clean invoice lines, build a star schema, and score customers by recency, frequency, and monetary value (RFM).
 
 ![Lakehouse architecture](docs/architecture.png)
 
@@ -17,11 +17,11 @@ Build a Databricks Free Edition lakehouse for sales, cancellations, products, co
 
 ### Key findings
 
-- The top 20% of known customers generate 77.2% of known-customer gross revenue.
-- 1,048 "At Risk" customers account for £1.89M of past gross revenue.
-- Gross revenue can mislead: the fourth-ranked product by gross had all of that value cancelled.
-- 13.1% of gross revenue has no customer ID.
-- December 2011 is a partial month (data ends on 9 December).
+- The top 20% of known customers accounted for 77.2% of gross revenue from known customers.
+- The 1,048 "At Risk" customers accounted for £1.89M in historical gross revenue.
+- Product `23843` ranked fourth by gross revenue. Cancellations offset its entire £168,469.60 in sales.
+- Sales without a customer ID accounted for 13.1% of gross revenue.
+- December 2011 covers only the first nine days of the month.
 
 See [query results](docs/results.md) and [recommendations](docs/business_insights.md).
 
@@ -38,17 +38,17 @@ See [query results](docs/results.md) and [recommendations](docs/business_insight
 
 To reuse the dashboard, import [the dashboard file](dashboards/retail_dashboard.lvdash.json) in Databricks after running the pipeline.
 
-## A problem worth noting
+## Timestamp parsing
 
-The first Silver run rejected every row because dates such as `12/1/10 8:26` could not be parsed. A quality threshold stopped the write, and an explicit `M/d/yy H:mm` format fixed it.
+The first Silver run could not parse dates such as `12/1/10 8:26`. The quality threshold stopped it before writing. Silver now explicitly handles the `M/d/yy H:mm` format.
 
 ## Databricks setup and run order
 
 1. Place the project in a Databricks Workspace Git folder or a Workspace folder. Keep `src/` and `notebooks/` under the same project root. Import the four generated `.ipynb` files as notebooks if uploading manually. Use serverless notebook compute. The defaults use catalog `workspace`, schema `retail`, and volume `raw`. If your workspace catalog differs, update `src/config.py` and the qualified references in `sql/` and `dashboards/datasets.sql`. [Databricks Free Edition limitations](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations)
 2. Open `01_bronze_ingestion` and run its first code cell. In Catalog Explorer, open the resulting `workspace.retail.raw` volume and upload the extracted workbook as `online_retail_II.xlsx`. If the native Excel reader is unavailable, the fallback uses notebook environment dependencies `pandas` and `openpyxl`. [Databricks Excel reader](https://docs.databricks.com/aws/en/query/formats/excel)
 3. Run the second code cell in `01_bronze_ingestion`, then run all cells in `02_silver_cleaning`, `03_gold_modelling`, and `04_customer_segmentation` in order. Writes replace the managed Delta tables. Run the stages sequentially.
-4. In the SQL warehouse, run [data quality checks](sql/data_quality_checks.sql) as separate statements. Each check returns zero rows when healthy. [Gold DDL](sql/schema.sql) is optional for precreation after the schema exists. Run the [business analysis](sql/business_analysis.sql) queries individually and use the evidence to complete [business insights](docs/business_insights.md).
-5. In AI/BI, add the [dashboard datasets](dashboards/datasets.sql) and build the three pages using the [dashboard guide](dashboards/BUILD_GUIDE.md).
+4. In the SQL warehouse, run [data quality checks](sql/data_quality_checks.sql) as separate statements. Each check returns zero rows when healthy. [Gold DDL](sql/schema.sql) is optional for precreation after the schema exists. Run the [business analysis](sql/business_analysis.sql) queries individually to reproduce the [saved results](docs/results.md).
+5. In AI/BI, either import the dashboard export or build the three pages from the [dashboard datasets](dashboards/datasets.sql) using the [dashboard guide](dashboards/BUILD_GUIDE.md).
 
 ## Metrics
 
@@ -77,7 +77,14 @@ python scripts/build_architecture.py
 python -m pytest -q
 ```
 
-Pytest uses tiny in-memory Spark DataFrames. The source workbook and Delta are unnecessary for these tests.
+Pytest runs on synthetic Spark DataFrames without the workbook or Delta. GitHub Actions runs the same tests on pushes and pull requests.
+
+Edit notebook sources in `notebooks_src/` and rebuild `notebooks/` with the command above. Keep DataFrame transformations in `src/` and orchestration in the notebooks. The pipeline uses serverless DataFrame operations without RDDs, caching, or cluster settings. Keep the source workbook out of Git.
+
+## Future improvements
+
+- Orchestrate the four stages and quality checks as a single Databricks job.
+- Add incremental ingestion for new files with file tracking and deduplication across batches.
 
 ## Dataset credit
 

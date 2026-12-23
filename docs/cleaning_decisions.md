@@ -4,7 +4,7 @@
 
 - Verify each sheet count against the source contract before replacing Bronze. Store actual and expected counts by sheet in `pipeline_audit`.
 - Treat invoice, stock, and customer numeric-looking cells as source strings in Bronze. The fallback treats empty Excel cells as null and keeps literal text such as `NA`. Excel can render cells differently across readers, so Bronze retains the strings supplied by the selected reader.
-- Use UTC for parsing naive invoice timestamps and deriving dates. Use the fixed workbook path and sheet names in the spec. The run order assumes the workbook stays fixed during ingestion and no other run writes the same tables concurrently. Overwrites are atomic per table. Ingestion timestamps describe the latest write.
+- Use UTC for parsing naive invoice timestamps and deriving dates. Read `/Volumes/workspace/retail/raw/online_retail_II.xlsx` from sheets `Year 2009-2010` (525,461 rows) and `Year 2010-2011` (541,910 rows). The run order assumes the workbook stays fixed during ingestion and no other run writes the same tables concurrently. Overwrites are atomic per table. Ingestion timestamps describe the latest write.
 
 ## First matching rule
 
@@ -29,3 +29,11 @@ Trim invoice and stock codes and uppercase them. Trim descriptions and countries
 - Anchor RFM to the day after the last accepted sale, including sales with unknown customers in the date bound. Rank strongest first, breaking ties by ascending customer ID, and score as `6 - ntile(5)`. A population below five uses the highest available scores. Segment rules apply in the order specified.
 - Report money in GBP. Gross and net include unknown-customer sales, while customer metrics and concentration use known purchasers. Count distinct invoice numbers within each reporting slice. Leave an undefined ratio null. MoM growth uses prior-month net as its denominator and includes calendar months with zero activity.
 - Define new and returning by first observed purchase month. The December 2009 cohort may include older customers, and December 2011 is partial. Report retention in month 0 to 12, leaving future months blank. Compute median spacing using UTC day differences between consecutive invoices, including same-day orders. Use at least 50 combined sale and cancellation invoices for country cancellation comparisons. Round concentration group sizes up and order equal spend by ascending customer ID.
+
+## Technical trade-offs
+
+- Exact duplicate removal prevents repeated rows from inflating totals. Two legitimate lines with the same eight normalized fields can collapse into one because the workbook has no line ID.
+- The five-digit stock-code prefix keeps suffixed product codes and excludes many non-product charges. Genuine products outside that pattern are rejected too.
+- RFM uses gross spend to measure purchase activity. A customer with large cancellations can still score highly. Net spend captures those cancellations and would answer a different question about customer value.
+- `NTILE(5)` produces roughly equal-sized score bands. The customer ID tiebreaker makes the scores reproducible, though equal input values can land in different bands.
+- Full-table Delta overwrites make reruns straightforward for a fixed workbook. Every run rewrites the data, and the tables commit individually.

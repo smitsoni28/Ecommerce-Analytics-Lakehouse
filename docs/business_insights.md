@@ -1,11 +1,11 @@
 # Business insights
 
-Fill each entry after running the numbered queries in [business_analysis.sql](../sql/business_analysis.sql).
+These recommendations use the [saved Databricks results](results.md). Query numbers refer to [business_analysis.sql](../sql/business_analysis.sql).
 
-| Recommendation | Evidence query number | Finding | Action | Expected effect | How to measure |
-| --- | --- | --- | --- | --- | --- |
-| Revenue trend | 1, 2 | TBD | TBD | TBD | TBD |
-| Product performance | 5, 6, 16 | TBD | TBD | TBD | TBD |
-| Country cancellation performance | 15, 17 | TBD | TBD | TBD | TBD |
-| Retention and order frequency | 11, 12, 14 | TBD | TBD | TBD | TBD |
-| Customer segments and concentration | 18, 19, 20 | TBD | TBD | TBD | TBD |
+| Recommendation | Queries | Finding | Action and expected effect | How to measure |
+| --- | --- | --- | --- | --- |
+| Plan for the November peak | 01, 02 | Net revenue reached £1.39M in November 2010 and £1.43M in November 2011. Both were the peak months of their respective years. December 2011 is partial. | Plan stock and fulfilment capacity ahead of November to reduce the risk of shortages and delays. | Compare net revenue and cancellation rates across complete months. Track stockouts and dispatch delays if those data become available. |
+| Rank products by net revenue | 05, 16 | Product `23843` ranked fourth by gross. Its £168,469.60 in cancellations matched its gross revenue. | Use net revenue for product ranking and review the underlying invoices before making stocking decisions. This keeps fully offset sales from driving those decisions. | Compare gross and net rankings and track cancelled value as a share of gross by product. |
+| Review cancellations in Japan | 17 | Japan had the highest invoice cancellation rate among markets with at least 50 invoices. Cancellations accounted for 20 of 53 invoices (37.7%) and 7.6% of gross value. | Review the 20 cancellations for recurring causes and address any that can be prevented. | Track both invoice and value cancellation rates with invoice counts, since a few cancellations can move the rate in a market of this size. |
+| Test a second-order reminder | 12, 14 | Of 5,852 known buyers, 4,234 (72.4%) purchased at least twice. The median gap between consecutive orders was 25 days. | Test a reminder around day 25 with first-time buyers who have yet to reorder. The goal is to bring more buyers back for a second order. | Compare second-order rates and net revenue per eligible buyer against a holdout over the same follow-up period. |
+| Test a win-back campaign | 18, 19, 20 | The 1,048 At Risk buyers accounted for £1.89M in historical gross revenue. The top 20% of known buyers accounted for 77.2% of known-buyer gross revenue. | Start with higher-spend At Risk buyers and check their cancellation history before making offers. The goal is to recover net sales from lapsed buyers. | Compare reactivation and net revenue per eligible buyer against a holdout. |
